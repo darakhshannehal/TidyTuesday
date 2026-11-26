@@ -1,0 +1,296 @@
+
+```{r}
+if (!requireNamespace("pacman", quietly = TRUE)) {
+  install.packages("pacman")
+}
+
+# Load required packages (auto-installs if missing)
+pacman::p_load(
+  tidytuesdayR,
+  tidyverse, 
+  viridis,
+  skimr,
+  showtext
+)
+```
+
+```{r}
+
+source(here::here("viz_caption.R"))
+
+# Run once at top of script: downloads and registers Nunito
+font_add_google("Nunito", "nunito")
+showtext_auto()   # must be called before any plot renders
+showtext_opts(dpi = 300)
+```
+
+```{r}
+# Load datasets
+tuesdata <- tidytuesdayR::tt_load('2026-03-31')
+
+ocean_temperature <- tuesdata$ocean_temperature
+ocean_temperature_deployments <- tuesdata$ocean_temperature_deployments
+```
+
+```{r}
+# Check data types
+glimpse(ocean_temperature)
+glimpse(ocean_temperature_deployments)
+
+# data summary
+skim(ocean_temperature) 
+skim(ocean_temperature_deployments)
+
+```
+
+```{r}
+# Missing values
+colSums(is.na(ocean_temperature))
+colSums(is.na(ocean_temperature_deployments))
+
+```
+
+```{r}
+# Create custom theme
+custom_theme <- theme_minimal(base_size = 15) +
+  theme(
+text = element_text(family = "nunito"),
+    panel.grid.major = element_blank(),
+    axis.text = element_text(colour = "black", face = "bold"), 
+axis.title = element_text(face = "bold")
+    )
+
+```
+
+**Does deeper water have a lower standard deviation (more stable temperature) than shallow water?**
+
+```{r}
+ocean_temperature %>%
+  ggplot(aes(sensor_depth_at_low_tide_m, sd_temperature_degree_c)) + 
+  geom_jitter(alpha=0.2) +  
+  custom_theme
+
+
+```
+
+**Boxplots by depth**
+
+```{r}
+ocean_temperature %>%
+  ggplot(aes(x = factor(sensor_depth_at_low_tide_m),
+             y = sd_temperature_degree_c)) +
+  geom_violin(alpha=0.7) +
+    geom_boxplot(alpha=0.8) +
+  custom_theme
+
+
+```
+
+shallow sensors (2m, 5m) have higher and more variable SD.
+
+**Facet by season or year**
+
+```{r}
+
+ocean_temperature %>%
+  mutate(year = year(date)) %>%
+  ggplot(aes(x = sd_temperature_degree_c, 
+             y = sensor_depth_at_low_tide_m)) +
+  geom_point(alpha = 0.3) +
+  facet_wrap(~year) +
+  custom_theme +
+  theme(strip.text = element_text(face = "bold"))
+
+```
+
+```{r}
+ocean_temperature %>%
+  mutate(season = factor(case_when(         
+    month(date) %in% c(12, 1, 2) ~ "Winter",
+    month(date) %in% c(3, 4, 5)  ~ "Spring",
+    month(date) %in% c(6, 7, 8)  ~ "Summer",
+    TRUE                          ~ "Autumn"
+  ), levels = c("Spring", "Summer", "Autumn", "Winter"))) %>%  
+  ggplot(aes(x = sd_temperature_degree_c,
+             y = sensor_depth_at_low_tide_m)) +
+  geom_point(alpha = 0.3) +
+  facet_wrap(~season)+
+  custom_theme +
+  theme(strip.text = element_text(face = "bold"))
+
+
+```
+
+**Trend over time**
+
+**Coastal Ocean Temperature by Depth (2018–2025)**
+
+```{r}
+# Coastal Ocean Temperature by Depth
+
+line_data <- ocean_temperature %>%
+  mutate(
+    # Tag depths as highlight or background
+    depth_group = case_when(
+      sensor_depth_at_low_tide_m %in% c(2, 15, 40) ~ "highlight",
+      TRUE                                          ~ "background"
+    ),
+    depth_label = paste0(sensor_depth_at_low_tide_m, " m")
+  )
+
+```
+
+```{r}
+# Build plot 
+p_line <- line_data %>%
+  ggplot(aes(
+    x         = date,
+    y         = mean_temperature_degree_c,
+    group     = factor(sensor_depth_at_low_tide_m),
+    color     = ifelse(depth_group == "highlight", depth_label, NA),
+    alpha     = depth_group,
+    linewidth = depth_group
+  )) +
+
+  geom_line(
+    data = filter(line_data, depth_group == "background")
+  ) +
+
+  geom_line(
+    data = filter(line_data, depth_group == "highlight")
+  ) +
+
+  scale_color_manual(
+    breaks = c("2 m", "15 m", "40 m"),
+    values       = c("2 m"  = "#E63946",   # red: surface
+                     "15 m" = "#2A9D8F",   # teal: mid-water
+                     "40 m" = "#457B9D"),  # blue: deep
+    na.value     = "grey75",               # background depths
+    name         = "Depth",
+    na.translate = FALSE                   # hide NA from legend
+  ) +
+
+  scale_alpha_manual(
+    values = c("highlight" = 0.9, "background" = 0.3),
+    guide  = "none"
+  ) +
+  scale_linewidth_manual(
+    values = c("highlight" = 0.7, "background" = 0.3),
+    guide  = "none"
+  ) +
+
+  scale_x_date(
+    date_breaks = "1 year",
+    date_labels = "%Y",
+    expand      = expansion(mult = c(0.01, 0.12))  
+  ) +
+
+  labs(
+    x        = NULL,
+    y        = "Mean temperature (°C)",
+  ) +
+
+  custom_theme +
+  theme(
+    legend.position   = "top",
+    legend.title      = element_text(face = "bold"),
+    panel.grid.major.y  = element_line(linetype = "dotted", color = "grey80", linewidth = 0.45),
+    panel.grid.minor.y = element_blank(),
+    panel.grid.minor.x = element_blank(),
+
+    )
+
+p_line
+
+
+
+```
+
+
+**When and Where Does the Ocean Warm?**
+
+```{r}
+
+heat_data <- ocean_temperature %>%
+  mutate(
+    year      = year(date),
+    # Collapse all dates onto a dummy year so months align across facets
+    month_day = as.Date(format(date, "2000-%m-%d"))
+  )
+ 
+p_heat <- heat_data %>%
+  ggplot(aes(
+    x    = month_day,
+    # Reverse depth so surface (2m) is at top, deep (40m) at bottom
+    y    = factor(sensor_depth_at_low_tide_m,
+                  levels = rev(c(2, 5, 10, 15, 20, 30, 40))),
+    fill = mean_temperature_degree_c
+  )) +
+
+  geom_tile() +
+
+  # One horizontal strip per year, stacked top to bottom
+  facet_wrap(~year, ncol = 1, strip.position = "right") +
+
+  scale_fill_viridis_c(
+    option   = "inferno",
+    name     = "°C",
+    na.value = "grey85"    # missing data days as light grey
+  ) +
+
+  scale_x_date(
+    date_breaks = "1 month",
+    date_labels = "%b",
+    expand      = c(0, 0)  
+  ) +
+
+labs(
+    title = "When and Where Does the Coastal Ocean Warm?",
+    subtitle = "Daily mean ocean temperature (°C) by depth at low tide, 2018–2025. Each strip runs from 2 m at the top to 40 m \nat the bottom. Warm surface layers penetrate deepest into the water column in late summer and early autumn.",
+    caption = viz_caption("Centre for Marine Applied Research (CMAR)"),
+    x = NULL,
+    y = "Sensor depth (m)"
+  ) +
+  custom_theme +
+  theme(
+    title = element_text(face = "bold"),
+    plot.subtitle = element_text(color = "grey30"),
+    plot.caption = ggtext::element_textbox_simple(
+      size = 10,
+      lineheight = 1.4,
+      hjust = 0,
+      margin = margin(t = 10)
+    ),
+    legend.position = "top",
+    panel.grid = element_blank(),
+    panel.spacing.y = unit(0.3, "cm"),
+    strip.text = element_text(color = "grey4", face = "bold"),
+    axis.text.y = element_blank(),
+    axis.ticks.y = element_blank()
+  ) +
+  guides(
+    fill = guide_colorbar(
+      barwidth = 16,
+      barheight = 0.7
+    )
+  )
+
+p_heat
+
+ggsave(
+  filename = "plot.png",
+  plot = p_heat,
+  width = 11,
+  height = 9,
+  dpi = 300,
+  bg = "white"
+)
+
+```
+
+
+```{r}
+
+#showtext_auto(FALSE)   # turn off after saving
+
+```
